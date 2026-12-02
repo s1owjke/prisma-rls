@@ -286,7 +286,7 @@ export class ModelResolver {
                 } else {
                   return transformValue(actionValue, async (value) => {
                     return {
-                      create: await this.resolveCreate(relationModelName, value),
+                      create: await this.resolveCreate(relationModelName, value.create),
                       where: value.where,
                     };
                   });
