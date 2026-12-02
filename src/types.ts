@@ -21,7 +21,9 @@ export type DMMF = ReadonlyDeep<{
   };
 }>;
 
-export type DMMFField = DMMF["datamodel"]["models"][number]["fields"][number];
+export type DMMFModel = DMMF["datamodel"]["models"][number];
+
+export type DMMFField = DMMFModel["fields"][number];
 
 export type PrismaTypeMap = { model: Record<string, { operations: { findMany: { args: { where?: Record<string, any> } } } }> };
 
@@ -82,6 +84,8 @@ export type AllOperationsArgs = { model: PrismaModelName<PrismaTypeMap> } & (
 export type FieldsMap = Record<string, Record<string, DMMFField>>;
 
 export type UniqueFieldsMap = Record<string, string[]>;
+
+export type KeySetsMap = Record<string, string[][]>;
 
 export type RelationMetadata = {
   type: "requiredBelongsTo";

@@ -7,7 +7,7 @@ import { AllOperationsArgs, ExtensionOptions, RecursiveContext, RelationMetadata
 import { buildFieldsMap, generateImpossibleWhere, getTransactionClient } from "./utils.js";
 
 export const createRlsExtension = ({ dmmf, permissionsConfig, context, authorizationError, checkRequiredBelongsTo }: ExtensionOptions) => {
-  const { fieldsMap, uniqueFields } = buildFieldsMap(dmmf);
+  const { fieldsMap, uniqueFields, keySets } = buildFieldsMap(dmmf);
 
   if (!authorizationError) {
     authorizationError = new AuthorizationError();
@@ -28,6 +28,7 @@ export const createRlsExtension = ({ dmmf, permissionsConfig, context, authoriza
               context,
               fieldsMap,
               uniqueFields,
+              keySets,
               authorizationError,
               !!checkRequiredBelongsTo,
             );
@@ -91,9 +92,9 @@ export const createRlsExtension = ({ dmmf, permissionsConfig, context, authoriza
               case "count":
               case "groupBy": {
                 if (!modelPermissions.read && operationName === "aggregate") {
-                  return query({ ...args, where: generateImpossibleWhere(fieldsMap[modelName]) });
+                  return query({ ...args, where: generateImpossibleWhere(fieldsMap[modelName], keySets[modelName][0]) });
                 } else if (!modelPermissions.read && operationName === "count") {
-                  return query({ ...args, where: generateImpossibleWhere(fieldsMap[modelName]) });
+                  return query({ ...args, where: generateImpossibleWhere(fieldsMap[modelName], keySets[modelName][0]) });
                 } else if (!modelPermissions.read && operationName === "groupBy") {
                   return Promise.resolve([]);
                 }

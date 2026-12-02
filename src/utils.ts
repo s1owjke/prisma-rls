@@ -1,25 +1,39 @@
 import { Prisma, PrismaClientExtends } from "@prisma/client/extension";
 
-import { AllOperationsArgs, DMMF, DMMFField, FieldsMap, ObjectEntry, UniqueFieldsMap } from "./types.js";
+import { AllOperationsArgs, DMMF, DMMFField, DMMFModel, FieldsMap, KeySetsMap, ObjectEntry, UniqueFieldsMap } from "./types.js";
 
-export function buildFieldsMap(dmmf: DMMF): { fieldsMap: FieldsMap; uniqueFields: UniqueFieldsMap } {
+export function buildFieldsMap(dmmf: DMMF): { fieldsMap: FieldsMap; uniqueFields: UniqueFieldsMap; keySets: KeySetsMap } {
   const fieldsMap: FieldsMap = {};
   const uniqueFields: UniqueFieldsMap = {};
+  const keySets: KeySetsMap = {};
 
   for (const model of dmmf.datamodel.models) {
-    fieldsMap[model.name] = {};
+    fieldsMap[model.name] = Object.fromEntries(model.fields.map((field) => [field.name, field]));
 
     uniqueFields[model.name] = [
       ...model.uniqueFields.map((uniqueField) => uniqueField.join("_")),
       ...(model.primaryKey ? [model.primaryKey.fields.join("_")] : []),
     ];
 
-    for (const field of model.fields) {
-      fieldsMap[model.name][field.name] = field;
-    }
+    keySets[model.name] = resolveKeySets(model, fieldsMap[model.name]);
   }
 
-  return { fieldsMap, uniqueFields };
+  return { fieldsMap, uniqueFields, keySets };
+}
+
+function resolveKeySets(model: DMMFModel, fieldsMap: Record<string, DMMFField>): string[][] {
+  const keySets = [
+    ...model.fields.filter((field) => field.isId).map((field) => [field.name]),
+    ...(model.primaryKey ? [[...model.primaryKey.fields]] : []),
+    ...model.fields.filter((field) => field.isUnique).map((field) => [field.name]),
+    ...model.uniqueFields.map((fieldNames) => [...fieldNames]),
+  ].filter((keySet) => keySet.length > 0 && keySet.every((fieldName) => fieldsMap[fieldName].isRequired));
+
+  if (!keySets.length) {
+    throw new Error(`Couldn't find primary key or other unique field with only required fields for model '${model.name}'`);
+  }
+
+  return keySets;
 }
 
 export function getTransactionClient(prismaClient: PrismaClientExtends, allOperationsArgs: AllOperationsArgs): Prisma.TransactionClient {
@@ -32,29 +46,33 @@ export function getTransactionClient(prismaClient: PrismaClientExtends, allOpera
   return prismaClient;
 }
 
-export function generateImpossibleWhere(fields: Record<string, DMMFField>): Record<string, unknown> {
-  const uniqueField = getUniqueField(fields);
+export function generateImpossibleWhere(fields: Record<string, DMMFField>, keyFields: string[]): Record<string, unknown> {
+  const field = fields[keyFields[0]];
 
-  switch (uniqueField.type) {
+  if (field.kind === "enum") {
+    return { [field.name]: { in: [] } };
+  }
+
+  switch (field.type) {
     case "Boolean":
-      return { [uniqueField.name]: { equals: true, not: { equals: false } } };
+      return { [field.name]: { equals: true, not: { equals: true } } };
     case "BigInt":
     case "Decimal":
     case "Float":
     case "Int":
-      return { [uniqueField.name]: { equals: 0, not: { equals: 0 } } };
+      return { [field.name]: { equals: 0, not: { equals: 0 } } };
     case "String":
-      return { [uniqueField.name]: { equals: "", not: { equals: "" } } };
+      return { [field.name]: { equals: "", not: { equals: "" } } };
     case "Bytes":
       const buffer = Buffer.from([]);
-      return { [uniqueField.name]: { equals: buffer, not: { equals: buffer } } };
+      return { [field.name]: { equals: buffer, not: { equals: buffer } } };
     case "DateTime":
       const date = new Date();
-      return { [uniqueField.name]: { equals: date, not: { equals: date } } };
-    case "JSON":
-      return { [uniqueField.name]: { equals: 0, not: 0 } };
+      return { [field.name]: { equals: date, not: { equals: date } } };
+    case "Json":
+      return { [field.name]: { equals: 0, not: 0 } };
     default:
-      throw new Error(`Couldn't generate impossible where for field type '${uniqueField.type}'`);
+      throw new Error(`Couldn't generate impossible where for field type '${field.type}'`);
   }
 }
 
@@ -71,15 +89,6 @@ export async function resolvePermissionDefinition(
 
 export function isUniqueField(fieldDef: DMMFField): boolean {
   return fieldDef.isId || fieldDef.isUnique;
-}
-
-export function getUniqueField(fields: Record<string, DMMFField>): DMMFField {
-  const fieldDef = Object.values(fields).find(isUniqueField);
-  if (!fieldDef) {
-    throw new Error("Couldn't find primary key or other unique field");
-  }
-
-  return fieldDef;
 }
 
 export function mergeWhere(first: Record<string, unknown> | undefined, second: Record<string, unknown>): Record<string, unknown> {
@@ -166,8 +175,12 @@ export function pickByPath(value: unknown, pathExpression: string): any[] {
   return result;
 }
 
-export function uniqueArray<Value>(values: Value[]): Value[] {
-  return [...new Set(values)];
+export function hasSelectedKeySet(select: Record<string, unknown>, keySets: string[][]): boolean {
+  return keySets.some((keySet) => keySet.every((field) => Boolean(select[field])));
+}
+
+export function serializeKey(key: Record<string, unknown>): string {
+  return JSON.stringify(key, (key, value) => (typeof value === "bigint" ? value.toString() : value));
 }
 
 export function lowerFirst(string: string): string {

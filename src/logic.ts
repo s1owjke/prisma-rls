@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client/extension";
 import { ReferentialIntegrityError } from "./errors.js";
 import type {
   FieldsMap,
+  KeySetsMap,
   ModelCreateInput,
   ModelCreateNestedManyInput,
   ModelCreateNestedOneInput,
@@ -22,7 +23,7 @@ import type {
 } from "./types.js";
 import {
   generateImpossibleWhere,
-  getUniqueField,
+  hasSelectedKeySet,
   isObject,
   lowerFirst,
   mapObjectValues,
@@ -30,8 +31,8 @@ import {
   mergeWhereUnique,
   pickByPath,
   resolvePermissionDefinition,
+  serializeKey,
   transformValue,
-  uniqueArray,
 } from "./utils.js";
 
 export class ModelResolver {
@@ -40,6 +41,7 @@ export class ModelResolver {
     protected context: unknown,
     protected fieldsMap: FieldsMap,
     protected uniqueFieldsMap: UniqueFieldsMap,
+    protected keySetsMap: KeySetsMap,
     protected authorizationError: Error,
     protected checkRequiredBelongsTo: boolean,
   ) {}
@@ -50,7 +52,7 @@ export class ModelResolver {
     where: Record<string, unknown> | undefined,
   ) {
     if (!permissionDefinition) {
-      return generateImpossibleWhere(this.fieldsMap[modelName]);
+      return generateImpossibleWhere(this.fieldsMap[modelName], this.keySetsMap[modelName][0]);
     } else if (permissionDefinition === true) {
       return where;
     } else {
@@ -68,7 +70,7 @@ export class ModelResolver {
         this.fieldsMap[modelName],
         this.uniqueFieldsMap[modelName],
         whereUnique,
-        generateImpossibleWhere(this.fieldsMap[modelName]),
+        generateImpossibleWhere(this.fieldsMap[modelName], this.keySetsMap[modelName][0]),
       );
     } else if (permissionDefinition === true) {
       return whereUnique;
@@ -139,12 +141,12 @@ export class ModelResolver {
         const narrowedSelectValue = selectValue as true | ModelSelectNestedRequiredInput;
 
         if (this.checkRequiredBelongsTo && relationPermissions.read !== true) {
-          const uniqueField = getUniqueField(relationFields);
+          const keySets = this.keySetsMap[relationModelName];
 
           if (
             isObject(narrowedSelectValue) &&
             isObject(narrowedSelectValue.select) &&
-            !narrowedSelectValue.select[uniqueField.name] &&
+            !hasSelectedKeySet(narrowedSelectValue.select, keySets) &&
             !narrowedSelectValue.include
           ) {
             throw new Error("You must select a primary key or other unique field for the required belongs to relations");
@@ -176,7 +178,7 @@ export class ModelResolver {
       const narrowedSelectValue = selectValue as true | ModelSelectNestedInput;
 
       if (!relationPermissions.read) {
-        return { where: generateImpossibleWhere(relationFields) };
+        return { where: generateImpossibleWhere(relationFields, this.keySetsMap[relationModelName][0]) };
       } else if (relationPermissions.read !== true) {
         if (isObject(narrowedSelectValue)) {
           const [selectAndInclude, permissionDefinition] = await Promise.all([
@@ -244,6 +246,7 @@ export class ModelResolver {
       const relationFields = this.fieldsMap[relationModelName];
       const relationPermissions = this.permissionsConfig[relationModelName];
       const uniqueFields = this.uniqueFieldsMap[relationModelName];
+      const keyFields = this.keySetsMap[relationModelName][0];
 
       if (fieldDef.isList) {
         return mapObjectValues(dataValue as ModelCreateNestedManyInput, async ([actionName, actionValue]) => {
@@ -271,7 +274,7 @@ export class ModelResolver {
                   return transformValue(actionValue, async (value) => {
                     return {
                       create: await this.resolveCreate(relationModelName, value.create),
-                      where: mergeWhereUnique(relationFields, uniqueFields, value.where, generateImpossibleWhere(relationFields)),
+                      where: mergeWhereUnique(relationFields, uniqueFields, value.where, generateImpossibleWhere(relationFields, keyFields)),
                     };
                   });
                 } else if (relationPermissions.read !== true) {
@@ -295,7 +298,7 @@ export class ModelResolver {
             case "connect":
               if (!relationPermissions.read) {
                 return transformValue(actionValue, async (value) => {
-                  return mergeWhereUnique(relationFields, uniqueFields, value, generateImpossibleWhere(relationFields));
+                  return mergeWhereUnique(relationFields, uniqueFields, value, generateImpossibleWhere(relationFields, keyFields));
                 });
               } else if (relationPermissions.read !== true) {
                 const permissionDefinition = await resolvePermissionDefinition(relationPermissions.read, this.context);
@@ -329,7 +332,7 @@ export class ModelResolver {
                 if (!relationPermissions.read) {
                   return {
                     create: await this.resolveCreate(relationModelName, actionValue.create),
-                    where: mergeWhereUnique(relationFields, uniqueFields, actionValue.where, generateImpossibleWhere(relationFields)),
+                    where: mergeWhereUnique(relationFields, uniqueFields, actionValue.where, generateImpossibleWhere(relationFields, keyFields)),
                   };
                 } else if (relationPermissions.read !== true) {
                   const [create, permissionDefinition] = await Promise.all([
@@ -350,7 +353,7 @@ export class ModelResolver {
               }
             case "connect":
               if (!relationPermissions.read) {
-                return mergeWhereUnique(relationFields, uniqueFields, actionValue, generateImpossibleWhere(relationFields));
+                return mergeWhereUnique(relationFields, uniqueFields, actionValue, generateImpossibleWhere(relationFields, keyFields));
               } else if (relationPermissions.read !== true) {
                 return mergeWhereUnique(
                   relationFields,
@@ -381,6 +384,7 @@ export class ModelResolver {
       const relationFields = this.fieldsMap[relationModelName];
       const relationPermissions = this.permissionsConfig[relationModelName];
       const uniqueFields = this.uniqueFieldsMap[relationModelName];
+      const keyFields = this.keySetsMap[relationModelName][0];
 
       if (fieldDef.isList) {
         return mapObjectValues(dataValue as ModelUpdateNestedManyInput, async ([actionName, actionValue]) => {
@@ -408,7 +412,7 @@ export class ModelResolver {
                   return transformValue(actionValue, async (value) => {
                     return {
                       create: await this.resolveCreate(relationModelName, value.create),
-                      where: mergeWhereUnique(relationFields, uniqueFields, value.where, generateImpossibleWhere(relationFields)),
+                      where: mergeWhereUnique(relationFields, uniqueFields, value.where, generateImpossibleWhere(relationFields, keyFields)),
                     };
                   });
                 } else if (relationPermissions.read !== true) {
@@ -434,7 +438,7 @@ export class ModelResolver {
             case "disconnect":
               if (!relationPermissions.read) {
                 return transformValue(actionValue, async (value) => {
-                  return mergeWhereUnique(relationFields, uniqueFields, value, generateImpossibleWhere(relationFields));
+                  return mergeWhereUnique(relationFields, uniqueFields, value, generateImpossibleWhere(relationFields, keyFields));
                 });
               } else if (relationPermissions.read !== true) {
                 const permissionDefinition = await resolvePermissionDefinition(relationPermissions.read, this.context);
@@ -552,7 +556,7 @@ export class ModelResolver {
                 if (!relationPermissions.read) {
                   return {
                     create: await this.resolveCreate(relationModelName, actionValue.create),
-                    where: mergeWhereUnique(relationFields, uniqueFields, actionValue.where, generateImpossibleWhere(relationFields)),
+                    where: mergeWhereUnique(relationFields, uniqueFields, actionValue.where, generateImpossibleWhere(relationFields, keyFields)),
                   };
                 } else if (relationPermissions.read !== true) {
                   const [create, permissionDefinition] = await Promise.all([
@@ -573,7 +577,7 @@ export class ModelResolver {
               }
             case "connect":
               if (!relationPermissions.read) {
-                return mergeWhereUnique(relationFields, uniqueFields, actionValue, generateImpossibleWhere(relationFields));
+                return mergeWhereUnique(relationFields, uniqueFields, actionValue, generateImpossibleWhere(relationFields, keyFields));
               } else if (relationPermissions.read !== true) {
                 return mergeWhereUnique(
                   relationFields,
@@ -585,7 +589,7 @@ export class ModelResolver {
               break;
             case "disconnect":
               if (!relationPermissions.read) {
-                return generateImpossibleWhere(relationFields);
+                return generateImpossibleWhere(relationFields, keyFields);
               } else if (relationPermissions.read !== true) {
                 if (isObject(actionValue)) {
                   return mergeWhere(actionValue, await resolvePermissionDefinition(relationPermissions.read, this.context));
@@ -708,17 +712,33 @@ export class ModelResolver {
             continue;
           }
 
-          const uniqueField = getUniqueField(this.fieldsMap[relationMetadata.modelName]);
-          const uniqueFieldValues = uniqueArray(matchingRelations.map((relation) => relation[uniqueField.name]));
+          const keySets = this.keySetsMap[relationMetadata.modelName];
+          const keyFields = keySets.find((keySet) => keySet.every((field) => matchingRelations[0][field] !== undefined)) ?? keySets[0];
+
+          const keys = new Map<string, Record<string, unknown>>();
+
+          for (const relation of matchingRelations) {
+            if (!keyFields.every((field) => relation[field] !== undefined)) {
+              throw new Error("You must select a primary key or other unique field for the required belongs to relations");
+            }
+
+            const key = Object.fromEntries(keyFields.map((field) => [field, relation[field]]));
+            keys.set(serializeKey(key), key);
+          }
+
+          const uniqueKeys = Array.from(keys.values());
+          let keysWhere: Record<string, unknown> = { OR: uniqueKeys };
+
+          if (keyFields.length === 1) {
+            const keyField = keyFields[0];
+            keysWhere = { [keyField]: { in: uniqueKeys.map((key) => key[keyField]) } };
+          }
 
           const allowedCount = await transactionClient[lowerFirst(relationMetadata.modelName)].count({
-            where: mergeWhere(
-              { [uniqueField.name]: { in: uniqueFieldValues } },
-              await resolvePermissionDefinition(relationPermissions.read, this.context),
-            ),
+            where: mergeWhere(keysWhere, await resolvePermissionDefinition(relationPermissions.read, this.context)),
           });
 
-          if (uniqueFieldValues.length !== allowedCount) {
+          if (keys.size !== allowedCount) {
             throw new ReferentialIntegrityError();
           }
 
