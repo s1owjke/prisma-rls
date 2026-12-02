@@ -98,7 +98,7 @@ export function mergeWhereUnique(
   for (const [fieldName, fieldValue] of Object.entries(firstUnique)) {
     const fieldDef = fields[fieldName];
 
-    if (uniqueFields.includes(fieldName) || isUniqueField(fieldDef)) {
+    if (uniqueFields.includes(fieldName) || (fieldDef && isUniqueField(fieldDef))) {
       unique[fieldName] = fieldValue;
     } else {
       rest[fieldName] = fieldValue;
