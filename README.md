@@ -83,6 +83,7 @@ Prisma extensions don't support dynamic contexts, so create an extension per con
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 import { getDMMF } from "@prisma/internals";
 import Fastify, { FastifyRequest } from "fastify";
@@ -91,7 +92,9 @@ import { createRlsExtension } from "prisma-rls";
 import { permissionsRegistry, PermissionsContext } from "./permissions";
 
 (async () => {
-  const prisma = new PrismaClient();
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+  });
   const server = Fastify();
 
   const datamodel = await readFile(path.resolve("./db/schema.prisma"), "utf8");
@@ -113,7 +116,7 @@ import { permissionsRegistry, PermissionsContext } from "./permissions";
   };
 
   server.get("/user/list", async function handler(request, reply) {
-    const { db } = resolveRequestConext(request);
+    const { db } = await resolveRequestConext(request);
     return await db.user.findMany();
   });
 
